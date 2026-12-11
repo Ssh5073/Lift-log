@@ -1187,5 +1187,25 @@ openCalendar();
 })();
 </script>
 
+<script>
+(()=>{
+ const nav=document.querySelector(".workoutNav");
+ if(!nav)return;
+
+ const music=document.createElement("button");
+ music.textContent="♫ Pandora";
+ music.style.color="#b9f56b";
+ music.style.fontSize="12px";
+ music.style.padding="6px 10px";
+
+ music.onclick=()=>{
+  window.location.href=
+  "https://pandora.app.link/pgpD0x5jM8b";
+ };
+
+ nav.append(music);
+})();
+</script>
+
 </body>
 </html>
