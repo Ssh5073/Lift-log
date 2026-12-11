@@ -398,5 +398,408 @@ render();
 showTime(seconds());
 render();
 </script>
+
+<script>
+(()=>{
+if(typeof days==="undefined" ||
+typeof render==="undefined"){
+ alert("Paste this script after the original workout script, immediately before the closing body tag.");
+ return;
+}
+
+const $=id=>document.getElementById(id);
+
+const button=(label,parent)=>{
+ const b=document.createElement("button");
+ b.textContent=label;
+ parent.append(b);
+ return b;
+};
+
+const controls=document.createElement("div");
+$("start").after(controls);
+
+const elapsed=document.createElement("div");
+elapsed.style.cssText="font-size:24px;color:#b8f568;font-weight:bold;padding:8px";
+controls.append(elapsed);
+
+const pause=button("Pause",controls);
+pause.hidden=true;
+
+const extras=document.createElement("article");
+$("finish").before(extras);
+
+const heading=document.createElement("h2");
+heading.textContent="Optional finishers";
+extras.append(heading);
+
+const cardio=button("+ Cardio",extras);
+const core=button("+ Core",extras);
+const shuffle=button("Shuffle",extras);
+
+const info=document.createElement("p");
+extras.append(info);
+
+const cardioOptions=[
+ [["Peloton easy ride",10]],
+ [["Peloton intervals: 30 sec brisk / 60 sec easy",12]],
+ [["Jump rope intervals",5]],
+ [["Brisk walk or easy jog",10]],
+ [["Low-impact marching intervals",8]],
+ [["Peloton steady ride",15]]
+];
+
+const coreOptions=[
+ [["Dead bug (each side)",10],
+ ["Forearm plank (seconds)",30],
+ ["Reverse crunch",12]],
+
+ [["Bird dog (each side)",10],
+ ["Side plank (each side, seconds)",20],
+ ["Glute bridge",15]],
+
+ [["Bicycle crunch (each side)",12],
+ ["Reverse crunch",12],
+ ["Forearm plank (seconds)",30]],
+
+ [["Dumbbell suitcase hold (each side, seconds)",30],
+ ["Dead bug (each side)",10],
+ ["Side plank (each side, seconds)",20]],
+
+ [["Heel taps (each side)",15],
+ ["Weighted crunch",12],
+ ["Bird dog (each side)",10]]
+];
+
+let running=false;
+let paused=false;
+let started=0;
+let accumulated=0;
+let pausedRest=0;
+let baseline=null;
+let lastType=null;
+let lastIndex=-1;
+let lastGroup=null;
+
+const clone=x=>JSON.parse(JSON.stringify(x));
+
+function elapsedMs(){
+ return accumulated+
+ (running&&!paused?Date.now()-started:0);
+}
+
+function formatTime(ms){
+ const s=Math.floor(ms/1000);
+ const h=Math.floor(s/3600);
+ const m=Math.floor((s%3600)/60);
+ return (h?String(h)+":":"")+
+ String(m).padStart(2,"0")+":"+
+ String(s%60).padStart(2,"0");
+}
+
+function refreshElapsed(){
+ elapsed.textContent="Workout: "+formatTime(elapsedMs());
+}
+
+setInterval(refreshElapsed,250);
+refreshElapsed();
+
+async function releaseScreen(){
+ active=false;
+ if(lock&&!lock.released){
+  try{await lock.release()}catch(e){}
+ }
+}
+
+function resetSession(){
+ running=false;
+ paused=false;
+ accumulated=0;
+ started=0;
+ pausedRest=0;
+ deadline=0;
+ baseline=null;
+ lastType=null;
+ lastGroup=null;
+ lastIndex=-1;
+ $("start").textContent="Start workout";
+ pause.textContent="Pause";
+ pause.hidden=true;
+ $("day").disabled=false;
+ info.textContent="";
+ showTime(seconds());
+ refreshElapsed();
+ releaseScreen();
+}
+
+function begin(){
+ if(plan[day]==="R")return;
+ baseline=clone(days[day]);
+ running=true;
+ paused=false;
+ accumulated=0;
+ started=Date.now();
+ active=true;
+ enableAudio();
+ keepAwake();
+ $("start").textContent="End workout";
+ pause.hidden=false;
+ $("day").disabled=true;
+ $("status").textContent="Workout started";
+}
+
+function endMenu(){
+ const choice=prompt(
+ "End workout:\n1 = Save\n2 = Discard session changes\n3 = Continue",
+ "1"
+ );
+ if(choice==="1")finishSession();
+ if(choice==="2"){
+  if(baseline)days[day]=baseline;
+  resetSession();
+  save();
+  render();
+  $("status").textContent="Session discarded";
+ }
+}
+
+$("start").onclick=()=>{
+ if(running)endMenu();
+ else begin();
+};
+
+pause.onclick=()=>{
+ if(!running)return;
+ if(!paused){
+  accumulated+=Date.now()-started;
+  paused=true;
+  pausedRest=deadline?
+  Math.max(0,deadline-Date.now()):0;
+  deadline=0;
+  pause.textContent="Resume";
+  $("status").textContent="Workout paused";
+  releaseScreen();
+ }else{
+  paused=false;
+  started=Date.now();
+  if(pausedRest>0){
+   deadline=Date.now()+pausedRest;
+   pausedRest=0;
+  }
+  active=true;
+  enableAudio();
+  keepAwake();
+  pause.textContent="Pause";
+  $("status").textContent="Workout resumed";
+ }
+ refreshElapsed();
+ render();
+};
+
+const originalRest=startRest;
+
+startRest=function(){
+ if(paused)return;
+ originalRest();
+};
+
+$("timer").onclick=startRest;
+
+$("skip").onclick=()=>{
+ deadline=0;
+ pausedRest=0;
+ showTime(seconds());
+ $("status").textContent="Ready for next set";
+};
+
+function addFinisher(type,replace=false){
+ if(plan[day]==="R"){
+  info.textContent="Today is a recovery day.";
+  return;
+ }
+
+ if(paused){
+  info.textContent="Resume your workout first.";
+  return;
+ }
+
+ if(!running)begin();
+
+ const options=type==="cardio"?
+ cardioOptions:coreOptions;
+
+ if(replace&&lastGroup){
+  const old=days[day].filter(
+   e=>e.finisherGroup===lastGroup
+  );
+
+  if(old.some(e=>e.sets.some(s=>s.done))){
+   info.textContent="Completed finishers cannot be shuffled.";
+   return;
+  }
+
+  days[day]=days[day].filter(
+   e=>e.finisherGroup!==lastGroup
+  );
+ }
+
+ const choices=options.map((_,i)=>i)
+ .filter(i=>type!==lastType||i!==lastIndex);
+
+ const index=choices[
+  Math.floor(Math.random()*choices.length)
+ ];
+
+ const group=Date.now().toString()+
+ Math.random().toString(36).slice(2);
+
+ options[index].forEach(([name,value])=>{
+  const isCardio=type==="cardio";
+  const timed=name.includes("seconds");
+
+  days[day].push({
+   name:isCardio?
+   name+" - "+value+" minutes":name,
+   finisher:true,
+   finisherGroup:group,
+   finisherType:type,
+   unit:isCardio?"min":timed?"sec":"reps",
+   sets:Array.from(
+    {length:isCardio?1:2},
+    ()=>({weight:0,reps:value,done:false})
+   )
+  });
+ });
+
+ lastType=type;
+ lastIndex=index;
+ lastGroup=group;
+
+ info.textContent=type==="cardio"?
+ "Cardio added. Keep it at a manageable pace.":
+ "Core circuit added: two sets per exercise.";
+
+ save();
+ render();
+}
+
+cardio.onclick=()=>addFinisher("cardio");
+core.onclick=()=>addFinisher("core");
+
+shuffle.onclick=()=>{
+ if(!lastType){
+  info.textContent="Add a finisher first.";
+  return;
+ }
+ addFinisher(lastType,true);
+};
+
+const oldRender=render;
+
+render=function(){
+ oldRender();
+
+ const recovery=plan[day]==="R";
+ cardio.disabled=recovery||paused;
+ core.disabled=recovery||paused;
+ shuffle.disabled=recovery||paused;
+ $("timer").disabled=paused||recovery;
+ $("add").disabled=paused||recovery;
+
+ const cards=$("workout").querySelectorAll("article");
+
+ days[day].forEach((e,i)=>{
+  if(!cards[i])return;
+
+  cards[i].querySelectorAll("input,button")
+  .forEach(input=>input.disabled=paused);
+
+  if(!e.finisher)return;
+
+  cards[i].style.border="1px solid #b8f568";
+
+  cards[i].querySelectorAll("label").forEach(row=>{
+   const inputs=row.querySelectorAll("input");
+
+   if(e.unit==="min"||e.unit==="sec"){
+    if(inputs[1]){
+     const unit=inputs[1].nextSibling;
+     inputs[1].style.display="none";
+     if(unit)unit.textContent="";
+    }
+
+    if(inputs[2]){
+     const unit=inputs[2].nextSibling;
+     if(unit)unit.textContent=e.unit;
+    }
+   }
+  });
+ });
+};
+
+function finishSession(){
+ if(!days[day].some(e=>e.sets.some(s=>s.done))){
+  $("status").textContent="Complete a set first";
+  return;
+ }
+
+ if(!confirm("Save completed workout?"))return;
+
+ history.push({
+  date:new Date().toISOString(),
+  day:day+1,
+  focus:names[plan[day]],
+  durationSeconds:Math.floor(elapsedMs()/1000),
+  exercises:clone(days[day])
+ });
+
+ days[day]=days[day].filter(e=>!e.finisher);
+
+ resetSession();
+ save();
+ render();
+ $("status").textContent="Workout saved!";
+}
+
+$("finish").onclick=finishSession;
+
+const oldHistory=renderHistory;
+
+renderHistory=function(){
+ oldHistory();
+
+ const cards=$("history").querySelectorAll("article");
+
+ history.slice().reverse().forEach((h,i)=>{
+  if(!cards[i])return;
+
+  if(h.durationSeconds!==undefined){
+   const p=document.createElement("p");
+   p.textContent="Duration: "+
+   formatTime(h.durationSeconds*1000);
+   cards[i].prepend(p);
+  }
+
+  const rows=cards[i].querySelectorAll("p");
+
+  h.exercises.forEach(e=>{
+   if(!e.finisher)return;
+
+   for(const row of rows){
+    if(row.textContent.startsWith(e.name+":")){
+     row.textContent=e.name+": "+
+     e.sets.filter(s=>s.done)
+     .map(s=>s.reps+" "+(e.unit||"reps"))
+     .join(", ");
+    }
+   }
+  });
+ });
+};
+
+render();
+})();
+</script>
+
 </body>
 </html>
