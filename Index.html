@@ -1,0 +1,402 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Lift Log</title>
+<style>
+*{box-sizing:border-box}
+body{background:#101216;color:#fff;font:16px system-ui;margin:auto;padding:16px;max-width:650px}
+h1{color:#b8f568;letter-spacing:2px}
+h2{font-size:18px}
+header{position:sticky;top:0;background:#101216;padding:12px 0;z-index:5}
+article{background:#20242b;border-radius:14px;padding:14px;margin:12px 0}
+button,input,select{font:inherit;background:#30353e;color:white;border:1px solid #555;border-radius:8px;padding:10px}
+button{margin:4px;cursor:pointer}
+.primary{background:#b8f568;color:#101216;font-weight:bold}
+select{width:100%}
+input[type=number]{width:70px}
+input[type=checkbox]{width:24px;height:24px;accent-color:#b8f568}
+label{display:flex;align-items:center;gap:8px;margin:10px 0}
+#clock{font-size:54px;font-weight:bold;color:#b8f568;text-align:center;font-variant-numeric:tabular-nums}
+small{color:#aab0bb}
+progress{width:100%;accent-color:#b8f568}
+</style>
+</head>
+<body>
+<h1>LIFT LOG</h1>
+<small>8-WEEK TRAINING PROGRAM</small>
+<header>
+<select id="day"></select>
+<h2 id="focus"></h2>
+<div id="clock">01:00</div>
+<label>Rest seconds
+<input id="rest" type="number" value="60" min="10" max="300">
+</label>
+<button class="primary" id="start">Start workout</button>
+<button id="timer">Start rest</button>
+<button id="skip">Skip rest</button>
+<p id="status" role="status"></p>
+<small id="wake"></small>
+<progress id="progress" value="0" max="1"></progress>
+<div id="count"></div>
+</header>
+<main id="workout"></main>
+<button id="add">+ Exercise</button>
+<button class="primary" id="finish">Finish & save</button>
+<h2>Workout history</h2>
+<div id="history"></div>
+<script>
+const $=id=>document.getElementById(id);
+const key="lift-log-eight-weeks-v1";
+const templates={
+PA:[
+["Incline dumbbell press",10,40],
+["Seated shoulder press",10,0],
+["Lateral raises",15,0],
+["Overhead triceps extensions",10,0]
+],
+PB:[
+["Flat dumbbell press",10,0],
+["Arnold press",10,0],
+["Lateral raises",15,0],
+["Dumbbell skull crushers",10,0]
+],
+PC:[
+["Incline dumbbell press",10,40],
+["Dumbbell fly",10,0],
+["Lateral raises",15,0],
+["Close-grip dumbbell press",10,0]
+],
+BA:[
+["One-arm dumbbell row (each side)",10,0],
+["Chest-supported row",10,0],
+["Rear delt raises",15,0],
+["Dumbbell curls",10,0]
+],
+BB:[
+["Pull-ups or assisted pull-ups",8,0],
+["Dumbbell pullover",10,0],
+["Rear delt raises",15,0],
+["Hammer curls",10,0]
+],
+BC:[
+["Chest-supported dumbbell row",10,0],
+["One-arm row (each side)",10,0],
+["Incline dumbbell curls",10,0],
+["Rear delt raises",15,0]
+],
+LA:[
+["Goblet squat",10,0],
+["Dumbbell Romanian deadlift",10,0],
+["Reverse lunges (each side)",10,0],
+["Standing calf raises",15,0]
+],
+LB:[
+["Dumbbell split squat (each side)",10,0],
+["Dumbbell hip thrust",10,0],
+["Goblet squat",10,0],
+["Dead bug (each side)",10,0]
+],
+LC:[
+["Dumbbell reverse lunge (each side)",10,0],
+["Dumbbell Romanian deadlift",10,0],
+["Standing calf raises",15,0],
+["Weighted crunch",10,0]
+],
+R:[]
+};
+const rotation=[
+["PA","BA","LA","PB","BB","LB","R"],
+["BC","LC","PC","BA","LA","PA","R"],
+["LB","PB","BB","LC","PC","BC","R"],
+["PA","LA","BA","PC","LB","BB","R"],
+["BC","PB","LC","BA","PA","LA","R"],
+["LB","BB","PC","LA","BC","PB","R"],
+["PA","BA","LC","PB","BB","LB","R"],
+["BC","LA","PC","BA","LB","PA","R"]
+];
+const names={
+PA:"Shoulders / chest / triceps",
+PB:"Chest / shoulders / triceps",
+PC:"Chest / lateral delts / triceps",
+BA:"Back / biceps",
+BB:"Back / rear delts / arms",
+BC:"Back / biceps",
+LA:"Legs / calves",
+LB:"Legs / core",
+LC:"Posterior chain / core",
+R:"Thursday recovery"
+};
+const phases=[
+"Foundation: leave 3 reps in reserve",
+"Build: leave 2–3 reps in reserve",
+"Progress: add reps or a little weight",
+"Deload: lighter weights, 2 sets",
+"Build: return to 3 sets",
+"Progress: increase reps or weight",
+"Challenge: leave 1–2 reps in reserve",
+"Consolidate: lighter weights, 2 sets"
+];
+const plan=rotation.flat();
+const fresh=plan.map((type,i)=>
+templates[type].map(([name,reps,weight])=>({
+name,
+sets:Array.from({
+length:[3,7].includes(Math.floor(i/7))?2:3
+},()=>({weight,reps,done:false}))
+}))
+);
+let stored;
+try{stored=JSON.parse(localStorage.getItem(key))}
+catch(e){}
+let days=stored?.days||fresh;
+let history=stored?.history||[];
+let day=stored?.day||0;
+let active=false;
+let lock=null;
+let deadline=0;
+let audio=null;
+$("rest").value=stored?.rest||60;
+function save(){
+try{
+localStorage.setItem(key,JSON.stringify({
+days,history,day,rest:$("rest").value
+}));
+}catch(e){
+$("status").textContent="Local storage unavailable";
+}
+}
+for(let i=0;i<56;i++){
+let o=document.createElement("option");
+o.value=i;
+let date=new Date(2026,11,11+i);
+o.textContent="Week "+(Math.floor(i/7)+1)+" · "+
+date.toLocaleDateString("en-US",{
+weekday:"short",month:"short",day:"numeric"
+});
+$("day").append(o);
+}
+$("day").value=day;
+function seconds(){
+return Math.max(10,Math.min(300,
+Number($("rest").value)||60));
+}
+function showTime(n){
+$("clock").textContent=
+String(Math.floor(n/60)).padStart(2,"0")+":"+
+String(n%60).padStart(2,"0");
+}
+function enableAudio(){
+try{
+audio=audio||new(window.AudioContext||
+window.webkitAudioContext)();
+audio.resume();
+}catch(e){}
+}
+function beep(){
+try{
+let o=audio.createOscillator();
+let g=audio.createGain();
+o.connect(g);
+g.connect(audio.destination);
+o.frequency.value=880;
+g.gain.value=.15;
+o.start();
+o.stop(audio.currentTime+.6);
+}catch(e){}
+}
+function startRest(){
+enableAudio();
+deadline=Date.now()+seconds()*1000;
+showTime(seconds());
+$("status").textContent="Resting...";
+}
+setInterval(()=>{
+if(!deadline)return;
+let remaining=Math.max(0,
+Math.ceil((deadline-Date.now())/1000));
+showTime(remaining);
+if(remaining===0){
+deadline=0;
+$("status").textContent="Time for your next set!";
+beep();
+}
+},200);
+async function keepAwake(){
+if(!active||document.hidden)return;
+try{
+if(!lock||lock.released){
+lock=await navigator.wakeLock.request("screen");
+lock.addEventListener("release",()=>{
+$("wake").textContent="Screen wake lock released";
+});
+}
+$("wake").textContent="Screen will stay awake";
+}catch(e){
+$("wake").textContent="Wake lock unavailable";
+}
+}
+document.addEventListener("visibilitychange",keepAwake);
+$("start").onclick=()=>{
+active=true;
+enableAudio();
+keepAwake();
+$("status").textContent="Workout started";
+};
+$("timer").onclick=startRest;
+$("skip").onclick=()=>{
+deadline=0;
+showTime(seconds());
+$("status").textContent="Ready for next set";
+};
+$("rest").onchange=()=>{
+save();
+if(!deadline)showTime(seconds());
+};
+$("day").onchange=()=>{
+day=Number($("day").value);
+deadline=0;
+showTime(seconds());
+$("status").textContent="";
+save();
+render();
+};
+function updateProgress(){
+let sets=days[day].flatMap(e=>e.sets);
+let complete=sets.filter(s=>s.done).length;
+$("progress").max=sets.length||1;
+$("progress").value=complete;
+$("count").textContent=complete+" / "+
+sets.length+" sets completed";
+}
+function render(){
+let root=$("workout");
+root.replaceChildren();
+$("focus").textContent=names[plan[day]];
+let recovery=plan[day]==="R";
+$("start").disabled=recovery;
+$("add").disabled=recovery;
+$("finish").disabled=recovery;
+let note=document.createElement("p");
+note.textContent=recovery?
+"Rest today. Optional easy walk or gentle mobility.":
+phases[Math.floor(day/7)];
+root.append(note);
+days[day].forEach((e,i)=>{
+let card=document.createElement("article");
+let title=document.createElement("h2");
+title.textContent=e.name;
+card.append(title);
+e.sets.forEach((s,j)=>{
+let row=document.createElement("label");
+let check=document.createElement("input");
+check.type="checkbox";
+check.checked=s.done;
+check.setAttribute("aria-label","Complete set "+(j+1));
+check.onchange=()=>{
+s.done=check.checked;
+save();
+updateProgress();
+if(check.checked)startRest();
+};
+row.append(check,"Set "+(j+1));
+for(let [field,unit] of [
+["weight","lb"],["reps","reps"]
+]){
+let input=document.createElement("input");
+input.type="number";
+input.min=0;
+input.value=s[field];
+input.setAttribute("aria-label",field);
+input.onchange=()=>{
+s[field]=Math.max(0,Number(input.value)||0);
+save();
+};
+row.append(input,unit);
+}
+card.append(row);
+});
+let add=document.createElement("button");
+add.textContent="+ Set";
+add.onclick=()=>{
+e.sets.push({...e.sets[e.sets.length-1],done:false});
+save();
+render();
+};
+let remove=document.createElement("button");
+remove.textContent="Remove exercise";
+remove.onclick=()=>{
+if(confirm("Remove this exercise?")){
+days[day].splice(i,1);
+save();
+render();
+}
+};
+card.append(add,remove);
+root.append(card);
+});
+updateProgress();
+renderHistory();
+}
+function renderHistory(){
+let root=$("history");
+root.replaceChildren();
+history.slice().reverse().forEach(h=>{
+let card=document.createElement("article");
+let title=document.createElement("h2");
+title.textContent=new Date(h.date).toLocaleDateString()+
+" · "+h.focus;
+card.append(title);
+h.exercises.forEach(e=>{
+let p=document.createElement("p");
+p.textContent=e.name+": "+
+e.sets.filter(s=>s.done).map(s=>
+s.weight+" lb × "+s.reps).join(", ");
+card.append(p);
+});
+root.append(card);
+});
+}
+$("add").onclick=()=>{
+let name=prompt("Exercise name");
+if(name?.trim()){
+days[day].push({
+name:name.trim(),
+sets:Array.from({length:3},()=>({
+weight:0,reps:10,done:false
+}))
+});
+save();
+render();
+}
+};
+$("finish").onclick=async()=>{
+if(!days[day].some(e=>e.sets.some(s=>s.done))){
+$("status").textContent="Complete a set first";
+return;
+}
+if(!confirm("Save completed workout?"))return;
+history.push({
+date:new Date().toISOString(),
+day:day+1,
+focus:names[plan[day]],
+exercises:JSON.parse(JSON.stringify(days[day]))
+});
+active=false;
+deadline=0;
+if(lock&&!lock.released){
+try{await lock.release()}catch(e){}
+}
+save();
+showTime(seconds());
+$("status").textContent="Workout saved!";
+render();
+};
+showTime(seconds());
+render();
+</script>
+</body>
+</html>
