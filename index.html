@@ -801,5 +801,391 @@ render();
 })();
 </script>
 
+<style>
+[hidden]{display:none!important}
+body{padding:12px}
+#calendarScreen h1{margin-bottom:4px}
+#calendarScreen h2{text-align:center}
+.calendarGrid{
+ display:grid;
+ grid-template-columns:repeat(7,minmax(0,1fr));
+ gap:5px;
+ text-align:center;
+}
+.calendarGrid button{
+ margin:0;
+ padding:10px 0;
+ min-height:52px;
+ font-size:15px;
+}
+.calendarGrid small{
+ display:block;
+ font-size:9px;
+ margin-top:4px;
+}
+.calendarNav{
+ display:flex;
+ align-items:center;
+ justify-content:space-between;
+ margin:20px 0 12px;
+}
+.calendarNav h2{margin:0}
+.calPush{border-color:#b8f568}
+.calPull{border-color:#72aaff}
+.calLegs{border-color:#d8a5ff}
+.calRest{opacity:.55}
+.calDone{background:#36582a}
+.calToday{outline:2px solid #b8f568}
+header{
+ padding:6px 0;
+ top:0;
+}
+#focus{
+ font-size:17px;
+ margin:6px 0;
+}
+.compactTimers{
+ display:grid;
+ grid-template-columns:1fr 1fr;
+ gap:8px;
+}
+.timerCard{
+ background:#20242b;
+ border-radius:10px;
+ text-align:center;
+ padding:6px;
+}
+.timerCard small{
+ font-size:10px;
+ letter-spacing:1px;
+}
+#clock{
+ font-size:32px;
+ line-height:1.2;
+}
+#elapsedCompact{
+ font-size:32px!important;
+ padding:0!important;
+ line-height:1.2;
+}
+.compactButtons{
+ display:grid;
+ grid-template-columns:repeat(4,minmax(0,1fr));
+ gap:5px;
+ margin:6px 0;
+}
+.compactButtons button{
+ margin:0;
+ padding:9px 3px;
+ font-size:12px;
+}
+.compactSettings{
+ display:flex;
+ align-items:center;
+ justify-content:space-between;
+ gap:6px;
+ font-size:12px;
+}
+.compactSettings label{
+ margin:2px 0;
+ font-size:12px;
+}
+.compactSettings input{
+ width:54px;
+ padding:5px;
+}
+#status{
+ font-size:11px;
+ margin:3px 0;
+}
+#wake{
+ font-size:10px;
+}
+#count{
+ font-size:12px;
+}
+#progress{
+ height:6px;
+ display:block;
+ margin:4px 0;
+}
+.workoutNav{
+ display:flex;
+ justify-content:space-between;
+ align-items:center;
+}
+.workoutNav button{
+ margin:0;
+ padding:6px 10px;
+ font-size:12px;
+}
+#workout article{
+ padding:12px;
+ margin:8px 0;
+}
+#workout article h2{
+ margin:0 0 10px;
+ font-size:16px;
+}
+#workout article label{
+ gap:6px;
+ font-size:13px;
+}
+#workout input[type=number]{
+ width:58px;
+ padding:7px;
+}
+</style>
+
+<script>
+(()=>{
+const el=id=>document.getElementById(id);
+const make=(tag,text,parent)=>{
+ const node=document.createElement(tag);
+ if(text)node.textContent=text;
+ if(parent)parent.append(node);
+ return node;
+};
+
+const header=document.querySelector("header");
+const start=el("start");
+const daySelect=el("day");
+const controls=start.nextElementSibling;
+const elapsed=controls.querySelector("div");
+const pause=controls.querySelector("button");
+
+const originalNodes=Array.from(document.body.children)
+.filter(n=>!["SCRIPT","STYLE"].includes(n.tagName));
+
+const calendar=make("section");
+calendar.id="calendarScreen";
+
+const session=make("section");
+session.id="sessionScreen";
+
+document.body.prepend(calendar,session);
+originalNodes.forEach(n=>session.append(n));
+
+session.querySelector("h1").hidden=true;
+session.querySelector("small").hidden=true;
+daySelect.hidden=true;
+
+make("h1","LIFT LOG",calendar);
+make("small","8-WEEK TRAINING PROGRAM",calendar);
+
+const nav=make("div","",calendar);
+nav.className="calendarNav";
+
+const prev=make("button","‹",nav);
+const monthTitle=make("h2","",nav);
+const next=make("button","›",nav);
+
+const grid=make("div","",calendar);
+grid.className="calendarGrid";
+
+const legend=make("p","",calendar);
+legend.style.fontSize="12px";
+legend.textContent=
+"PUSH = Chest / shoulders / triceps · PULL = Back / arms · LEGS = Lower body";
+
+const todayBtn=make("button","Today's workout",calendar);
+todayBtn.className="primary";
+
+const historyBtn=make("button","Workout history",calendar);
+const calendarHistory=make("section","",calendar);
+calendarHistory.hidden=true;
+
+const workoutNav=make("div");
+workoutNav.className="workoutNav";
+header.prepend(workoutNav);
+
+const back=make("button","‹ Calendar",workoutNav);
+const dateLabel=make("small","",workoutNav);
+
+const timers=make("div");
+timers.className="compactTimers";
+el("focus").after(timers);
+
+const restCard=make("div","",timers);
+restCard.className="timerCard";
+make("small","REST TIMER",restCard);
+restCard.append(el("clock"));
+
+const workoutCard=make("div","",timers);
+workoutCard.className="timerCard";
+make("small","WORKOUT TIME",workoutCard);
+elapsed.id="elapsedCompact";
+workoutCard.append(elapsed);
+
+const buttons=make("div");
+buttons.className="compactButtons";
+timers.after(buttons);
+
+buttons.append(
+ el("timer"),
+ el("skip"),
+ pause,
+ start
+);
+
+const settings=make("div");
+settings.className="compactSettings";
+buttons.after(settings);
+
+const restLabel=el("rest").closest("label");
+settings.append(restLabel,el("count"));
+
+controls.hidden=true;
+
+const wake=el("wake");
+wake.style.display="block";
+
+const firstDate=new Date(2026,11,11);
+let month=new Date(firstDate.getFullYear(),
+ firstDate.getMonth(),1);
+
+function dateKey(d){
+ return d.getFullYear()+"-"+
+ d.getMonth()+"-"+d.getDate();
+}
+
+function getDayIndex(d){
+ return plan.findIndex((_,i)=>
+ dateKey(new Date(2026,11,11+i))===dateKey(d));
+}
+
+function drawCalendar(){
+ grid.replaceChildren();
+
+ monthTitle.textContent=month.toLocaleDateString(
+ "en-US",{month:"long",year:"numeric"});
+
+ ["S","M","T","W","T","F","S"].forEach(d=>
+ make("small",d,grid));
+
+ for(let i=0;i<month.getDay();i++)
+ make("span","",grid);
+
+ const total=new Date(month.getFullYear(),
+ month.getMonth()+1,0).getDate();
+
+ for(let d=1;d<=total;d++){
+  const date=new Date(month.getFullYear(),
+  month.getMonth(),d);
+
+  const i=getDayIndex(date);
+  const b=make("button",String(d),grid);
+
+  if(i<0){
+   b.disabled=true;
+   b.style.opacity=".25";
+   continue;
+  }
+
+  const type=plan[i];
+  const category=type==="R"?"REST":
+  type[0]==="P"?"PUSH":
+  type[0]==="B"?"PULL":"LEGS";
+
+  b.className=category==="REST"?"calRest":
+  category==="PUSH"?"calPush":
+  category==="PULL"?"calPull":"calLegs";
+
+  make("small",category,b);
+
+  if(history.some(h=>Number(h.day)===i+1)){
+   b.classList.add("calDone");
+   make("small","✓ SAVED",b);
+  }
+
+  if(dateKey(date)===dateKey(new Date()))
+   b.classList.add("calToday");
+
+  b.onclick=()=>openWorkout(i);
+ }
+}
+
+function openWorkout(i){
+ if(daySelect.disabled&&i!==day){
+  alert("End your current workout first.");
+  return;
+ }
+
+ if(!daySelect.disabled){
+  daySelect.value=String(i);
+  daySelect.dispatchEvent(new Event("change"));
+ }
+
+ dateLabel.textContent=new Date(2026,11,11+i)
+ .toLocaleDateString("en-US",{
+ weekday:"short",month:"short",day:"numeric"
+ });
+
+ calendar.hidden=true;
+ session.hidden=false;
+ window.scrollTo(0,0);
+}
+
+function openCalendar(){
+ if(daySelect.disabled){
+  alert("End or discard your current workout first.");
+  return;
+ }
+
+ session.hidden=true;
+ calendar.hidden=false;
+ drawCalendar();
+ window.scrollTo(0,0);
+}
+
+prev.onclick=()=>{
+ month=new Date(month.getFullYear(),
+ month.getMonth()-1,1);
+ drawCalendar();
+};
+
+next.onclick=()=>{
+ month=new Date(month.getFullYear(),
+ month.getMonth()+1,1);
+ drawCalendar();
+};
+
+todayBtn.onclick=()=>{
+ const i=getDayIndex(new Date());
+ if(i<0){
+  alert("Today is outside your eight-week program.");
+  return;
+ }
+ openWorkout(i);
+};
+
+back.onclick=openCalendar;
+
+historyBtn.onclick=()=>{
+ calendarHistory.hidden=!calendarHistory.hidden;
+ calendarHistory.replaceChildren();
+
+ if(!calendarHistory.hidden){
+  renderHistory();
+
+  if(!history.length){
+   make("p","No saved workouts yet.",calendarHistory);
+  }else{
+   Array.from(el("history").children).forEach(n=>
+   calendarHistory.append(n.cloneNode(true)));
+  }
+ }
+};
+
+const originalRender=render;
+render=function(){
+ originalRender();
+ drawCalendar();
+};
+
+openCalendar();
+})();
+</script>
+
 </body>
 </html>
